@@ -33,11 +33,15 @@
 
 - **Vzhled**: měděné pouzdro, průhledné přední sklo, spodní zelená žárovka, horní a zadní mřížka, levá strana se žlutým plus a pravá s červeným mínus.
 - **Vnitřní golem** je vidět přes sklo, má svítící oči a pomalejší animace podle stavu (idle, inspect, process, stuck).
+- **Drží předmět v ruce**: když zrovna kontroluje nebo přesouvá předmět, má ho viditelně v pravé ruce.
+- **Pohupuje se**: když nemá co dělat, lehce se pohupuje, otáčí hlavou a posouvá rukama i nohama.
+- **Žádné duplicitní golemy**: při načtení světa se už uvnitř filtru neobjevují další a další golemové; addon počká, než se načte existující golem, a případné duplicity sám uklidí.
 
 ### 🤖 Mini Copper Golem (`filtrovna:mini_copper_golem`)
 
 - Stejný model, textury a zvuky jako vanilkový copper golem, zmenšený na 55 %.
 - **Dávkový sběr**: maximálně 10 kusů předmětů najednou.
+- **Viditelně nese předmět**: dokud něco nese, má předmět v ruce.
 - **Zdroje**:
   - předměty volně ležící na zemi,
   - měděné truhlice (všechny oxidované i navoskované varianty),
@@ -166,6 +170,6 @@ Projekt je volně šiřitelný pro osobní použití. Komerční použití vyža
 
 ---
 
-**Verze**: 1.3.0  
+**Verze**: 1.4.0  
 **Autor**: mnaukohutka  
 **Datum**: 2026

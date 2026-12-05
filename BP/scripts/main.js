@@ -28,6 +28,8 @@ const OXIDATION_INTERVAL_MS = 300000;
 const OXIDATION_CHANCE = 0.25;
 
 const spawnCooldown = new Map();
+const spawnGrace = new Map();
+let worldReady = false;
 const filterPending = new Map();
 const filterCooldowns = new Map();
 const filterKeys = new Set();
@@ -131,6 +133,30 @@ function countItems(container) {
     if (item) total += item.amount;
   }
   return total;
+}
+
+function firstItem(container) {
+  if (!container) return undefined;
+  for (let i = 0; i < container.size; i++) {
+    const item = container.getItem(i);
+    if (item) return item;
+  }
+  return undefined;
+}
+
+function setHeldItem(entity, item) {
+  if (!entity || !entity.isValid) return;
+  try {
+    const equippable = entity.getComponent("minecraft:equippable");
+    if (!equippable) return;
+    if (!item) {
+      equippable.setEquipment(EquipmentSlot.Mainhand, undefined);
+      return;
+    }
+    const held = item.clone();
+    held.amount = 1;
+    equippable.setEquipment(EquipmentSlot.Mainhand, held);
+  } catch {}
 }
 
 function countItemsIn(container, section) {
@@ -311,32 +337,74 @@ function keepGolemInPlace(golem, block) {
   } catch {}
 }
 
+function tagInsideGolem(golem, key) {
+  try {
+    golem.setDynamicProperty("filtrovna:filter_key", key);
+  } catch {}
+}
+
+function cleanupDuplicateGolems(block, keep, dimension) {
+  const key = filterKey(block);
+  const center = { x: block.x + 0.5, y: block.y + 0.5, z: block.z + 0.5 };
+  const nearby = safeGetEntities(dimension, {
+    type: INSIDE_ID,
+    location: center,
+    maxDistance: 0.9,
+  });
+  for (const golem of nearby) {
+    if (!golem.isValid || golem.id === keep.id) continue;
+    let otherKey;
+    try {
+      otherKey = golem.getDynamicProperty("filtrovna:filter_key");
+    } catch {}
+    if (otherKey && otherKey !== key) continue;
+    safeRemove(golem);
+  }
+}
+
 function ensureFilter(block, dimension, spawnIfMissing) {
   if (!block || block.typeId !== FILTER_ID) return undefined;
 
+  const key = filterKey(block);
   const existing = getGolem(block);
   if (existing) {
-    keepGolemInPlace(existing, block);
-    return existing;
+    let existingKey;
+    try {
+      existingKey = existing.getDynamicProperty("filtrovna:filter_key");
+    } catch {}
+    if (!existingKey || existingKey === key) {
+      tagInsideGolem(existing, key);
+      keepGolemInPlace(existing, block);
+      cleanupDuplicateGolems(block, existing, dimension);
+      return existing;
+    }
+    try {
+      setBlockDynamic(block, "filtrovna:golem_id", undefined);
+    } catch {}
   }
 
   const center = { x: block.x + 0.5, y: block.y + 0.07, z: block.z + 0.5 };
   const nearby = safeGetEntities(dimension, {
     type: INSIDE_ID,
     location: center,
-    maxDistance: 0.8,
+    maxDistance: 0.9,
   });
   if (nearby.length > 0) {
     const adopted = nearby[0];
+    tagInsideGolem(adopted, key);
     try {
       setBlockDynamic(block, "filtrovna:golem_id", adopted.id);
     } catch {}
     keepGolemInPlace(adopted, block);
+    cleanupDuplicateGolems(block, adopted, dimension);
     return adopted;
   }
-  if (!spawnIfMissing) return undefined;
+  if (!spawnIfMissing || !worldReady) return undefined;
 
-  const key = `${dimension.id}|${block.x},${block.y},${block.z}`;
+  const graceUntil = spawnGrace.get(key);
+  if (graceUntil && system.currentTick < graceUntil) return undefined;
+  spawnGrace.delete(key);
+
   const now = system.currentTick;
   const blockedUntil = spawnCooldown.get(key) ?? 0;
   if (blockedUntil > now) return undefined;
@@ -359,17 +427,21 @@ function ensureFilter(block, dimension, spawnIfMissing) {
   try {
     golem.setRotation({ x: 0, y: yawFor(block) });
     golem.setProperty("filtrovna:status", "idle");
-    golem.setDynamicProperty("filtrovna:block", `${dimension.id}|${block.x},${block.y},${block.z}`);
+    golem.setDynamicProperty("filtrovna:block", key);
+    tagInsideGolem(golem, key);
     setBlockDynamic(block, "filtrovna:golem_id", golem.id);
   } catch (err) {
     logErr("initInside", err);
   }
+  cleanupDuplicateGolems(block, golem, dimension);
   return golem;
 }
 
 function onFilterPlaced(block, dimension) {
   if (!block || block.typeId !== FILTER_ID) return;
+  worldReady = true;
   filterKeys.add(filterKey(block));
+  spawnGrace.delete(filterKey(block));
   saveFilterKeys();
   const golem = ensureFilter(block, dimension, true);
   if (golem) setStatus(block, golem, "idle");
@@ -384,6 +456,7 @@ function onFilterBroken(block, dimension) {
   filterKeys.delete(key);
   filterPending.delete(key);
   filterCooldowns.delete(key);
+  spawnGrace.delete(key);
   saveFilterKeys();
   const center = { x: block.x + 0.5, y: block.y + 0.5, z: block.z + 0.5 };
   const golems = safeGetEntities(dimension, {
@@ -645,6 +718,7 @@ function tickFilter(block, dimension) {
 
   const filterChest = getFilterChest(block);
   if (!filterChest) {
+    setHeldItem(golem, undefined);
     setStatus(block, golem, "idle");
     return;
   }
@@ -658,10 +732,12 @@ function tickFilter(block, dimension) {
     const source = getInputSource(block, dimension);
     if (!source) {
       filterPending.delete(key);
+      setHeldItem(golem, undefined);
       setStatus(block, golem, "idle");
       return;
     }
     const item = source.item;
+    setHeldItem(golem, item);
     const matched = filterIsEmpty(filterChest) || filterHas(filterChest, item.typeId);
     const outputChest = matched ? getMatchChest(block) : getNeChest(block);
 
@@ -724,6 +800,7 @@ function tickFilter(block, dimension) {
       source.consume(item.amount);
       filterPending.delete(key);
       filterCooldowns.set(key, now + FILTER_OUTPUT_TICKS);
+      setHeldItem(golem, undefined);
       setStatus(block, golem, "drop");
       try {
         setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
@@ -751,6 +828,7 @@ function tickFilter(block, dimension) {
     try {
       dropUntil = Number(getBlockDynamic(block, "filtrovna:drop_until") ?? 0) || 0;
     } catch {}
+    setHeldItem(golem, undefined);
     setStatus(block, golem, dropUntil > Date.now() ? "drop" : "idle");
     try {
       setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
@@ -759,6 +837,7 @@ function tickFilter(block, dimension) {
   }
 
   filterPending.set(key, { at: now + FILTER_INSPECT_TICKS });
+  setHeldItem(golem, source.item);
   try {
     setBlockDynamic(block, "filtrovna:drop_until", 0);
   } catch {}
@@ -1034,6 +1113,7 @@ function tickMiniGolem(golem, dimension) {
   if (!inventory) return;
 
   const carrying = countItems(inventory) > 0;
+  setHeldItem(golem, carrying ? firstItem(inventory) : undefined);
   let wasCarrying = false;
   try {
     wasCarrying = golem.getDynamicProperty("filtrovna:carrying") === true;
@@ -1157,6 +1237,7 @@ function cleanupWorld() {
           const key = filterKey(block);
           if (filterKeys.has(key)) continue;
           filterKeys.add(key);
+          spawnGrace.set(key, system.currentTick + 200);
           ensureFilter(block, dimension, true);
         }
       }
@@ -1462,6 +1543,10 @@ world.afterEvents.worldLoad.subscribe(() => {
   system.run(() => {
     try {
       loadFilterKeys();
+      for (const key of filterKeys) {
+        spawnGrace.set(key, system.currentTick + 200);
+      }
+      worldReady = true;
       cleanupWorld();
     } catch (err) {
       logErr("worldLoad", err);

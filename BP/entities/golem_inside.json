@@ -70,6 +70,21 @@
       "minecraft:pushable": {
         "is_pushable": false,
         "is_pushable_by_piston": false
+      },
+      "minecraft:equippable": {
+        "slots": [
+          {
+            "slot": 4
+          }
+        ]
+      },
+      "minecraft:equipment": {
+        "slot_drop_chance": [
+          {
+            "drop_chance": 0,
+            "slot": "slot.weapon.mainhand"
+          }
+        ]
       }
     }
   }
