@@ -14,8 +14,10 @@
   - **vpravo** — výstupní truhla pro neshodné předměty (volitelná).
   - **dole** — výstupní truhla pro shodné předměty (volitelná).
 - **Filtrační truhla** drží vzory. Když je prázdná, projde všechno do MATCH. Když v ní je předmět, projdou jen stejné typy.
-- **Vstup**: pokud vlevo není truhla, blok sám nasává předměty ležící na zemi vlevo.
+- **Vstup**: pokud vlevo není truhla, blok sám nasává předměty ležící na zemi vlevo. Vstup může být i truhla nebo násypka nad blokem.
 - **Výstup**: pokud výstupní truhla chybí, blok předmět vyhodí dolů (MATCH) nebo vpravo (NE). Pokud je truhla plná, blok se zasekne a čeká.
+- **Filtry v řadě**: když vpravo není výstupní truhla a stojí tam další filtr, předmět z NE se předá do jeho vnitřního bufferu. Řada filtrů tak může postupně třídit další a další typy.
+- **Násypky**: jako vstup, filtrační i výstupní kontejner lze použít násypku. Násypka pod blokem sbírá MATCH, násypka vlevo nebo nad blokem dodává vstup, násypka vpravo sbírá NE.
 - **Směrové umístění**: blok se otáčí podle hráče. Vstup je vždy levá strana, filtrační truhla za blokem, MATCH dole a NE vpravo.
 - **Pracovní cyklus**: nejdřív krátká kontrola (animace inspect), potom přesun (animace process). Cyklus je záměrně zpomalený, aby byly animace vidět.
 - **Stavové LED** na přední straně:
@@ -83,10 +85,11 @@ MBM
 
 - **Pravý klik na blok** vypíše stav: jestli vidí filtrační truhlu, kolik je předmětů ve vstupu a výstupech, a jak je otočený golem.
 - **Sneak + pravý klik s předmětem v ruce** vloží předmět do vstupní truhly vlevo. Pokud vstupní truhla není, upustí ho na vstupní místo a blok si ho nasaje.
-- **Filtrační truhla** musí být přímo za blokem. Do ní dáš vzory.
-- **Vstupní truhla** je volitelná; bez ní blok sbírá předměty ze země vlevo.
-- **Výstupní truhly** jsou volitelné; bez nich blok vyhazuje předměty dolů/vpravo.
-- Truhly mohou být normální, pastové, barely i měděné (včetně oxidovaných a navoskovaných variant).
+- **Filtrační truhla** musí být přímo za blokem. Do ní dáš vzory. Může to být truhla, barel nebo násypka.
+- **Vstupní truhla** je volitelná; bez ní blok sbírá předměty ze země vlevo. Vstup může být i násypka vlevo nebo nad blokem.
+- **Výstupní truhly** jsou volitelné; bez nich blok vyhazuje předměty dolů/vpravo. Místo truhly může být násypka.
+- **Řada filtrů**: postav filtry vedle sebe stejným směrem. Pravá strana jednoho filtru je levá strana dalšího; NE se předá dál.
+- Truhly mohou být normální, pastové, barely, měděné (včetně oxidovaných a navoskovaných variant) i násypky.
 
 ### Příkazy `/scriptevent`
 
@@ -151,9 +154,9 @@ Filtrovna/
 
 ## ⚠️ Poznámky
 
-- Filtrační truhla za blokem je nutná. Vstupní a výstupní truhly jsou volitelné.
-- Když výstupní truhla chybí, předmět vypadne do prostoru. Když je plná, blok se zasekne.
-- Addon sám neobsahuje hopperovou automatizaci; výstupní truhly můžeš vybírat hopperem nebo ručně.
+- Filtrační truhla za blokem je nutná. Vstupní a výstupní kontejnery jsou volitelné.
+- Když výstupní kontejner chybí, předmět vypadne do prostoru, nebo se předá dalšímu filtru v řadě. Když je plný, blok se zasekne.
+- Násypky fungují přímo jako vstupní, filtrační a výstupní kontejnery; není potřeba je obcházet chesty.
 - Ender truhlice jsou dostupné pouze tehdy, je-li majitel golema online a do 16 bloků od truhlice; Bedrock Script API neumožňuje bezpečně číst ender inventář konkrétního hráče.
 - Při zničení bloku se obsah vnitřního golema vysype do prostoru.
 
@@ -163,6 +166,6 @@ Projekt je volně šiřitelný pro osobní použití. Komerční použití vyža
 
 ---
 
-**Verze**: 1.2.0  
+**Verze**: 1.3.0  
 **Autor**: mnaukohutka  
 **Datum**: 2026
