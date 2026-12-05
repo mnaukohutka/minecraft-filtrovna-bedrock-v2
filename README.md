@@ -2,20 +2,22 @@
 
 ## 📋 Přehled
 
-**Filtrovna** je addon pro Minecraft Bedrock Edition, který přidává inteligentní třídící blok s vnitřním měděným golemem a volně pobíhající Mini Copper Golemy. Addon cílí na **Minecraft Bedrock 1.26.60** a využívá Script API `@minecraft/server` 2.11.0 a `@minecraft/server-ui` 2.3.0.
+**Filtrovna** je addon pro Minecraft Bedrock Edition, který přidává inteligentní třídící blok s vnitřním měděným golemem a volně pobíhající Mini Copper Golemy. Addon cílí na **Minecraft Bedrock 1.26.60** a využívá Script API `@minecraft/server` 2.11.0.
 
 ## ✨ Funkce
 
 ### 🗃️ Filtr blok (`filtrovna:filtr`)
 
-- **37-slotový inventář** nesený entitou `filtrovna:golem_inside`.
-- **4 sekce**:
-  - **VSTUP (0–8)** — 9 vstupních slotů.
-  - **FILTR (9–18)** — 10 slotů s pravidly. Pokud je FILTR prázdný, projde vše do MATCH.
-  - **MATCH (19–27)** — 9 slotů pro shodné předměty (výstup dolů).
-  - **NE (28–36)** — 9 slotů pro neshodné předměty (výstup vpravo).
-- **Směrové umístění**: blok se otáčí podle hráče. VSTUP je vždy levá strana, MATCH dolů a NE pravá strana.
-- **Plné sekce**: pokud je MATCH nebo NE plná, předmět se vyhodí do prostoru (MATCH dolů, NE vpravo). Pokud je výstup blokovaný, blok přejde do stavu `stuck` a čeká, dokud se cesta neuvolní.
+- **Čtyři pozice truhel** kolem bloku:
+  - **vlevo** — vstupní truhla (volitelná).
+  - **za blokem** — filtrační truhla se vzory (nutná).
+  - **vpravo** — výstupní truhla pro neshodné předměty (volitelná).
+  - **dole** — výstupní truhla pro shodné předměty (volitelná).
+- **Filtrační truhla** drží vzory. Když je prázdná, projde všechno do MATCH. Když v ní je předmět, projdou jen stejné typy.
+- **Vstup**: pokud vlevo není truhla, blok sám nasává předměty ležící na zemi vlevo.
+- **Výstup**: pokud výstupní truhla chybí, blok předmět vyhodí dolů (MATCH) nebo vpravo (NE). Pokud je truhla plná, blok se zasekne a čeká.
+- **Směrové umístění**: blok se otáčí podle hráče. Vstup je vždy levá strana, filtrační truhla za blokem, MATCH dole a NE vpravo.
+- **Pracovní cyklus**: nejdřív krátká kontrola (animace inspect), potom přesun (animace process). Cyklus je záměrně zpomalený, aby byly animace vidět.
 - **Stavové LED** na přední straně:
 
 | Stav | Barva | Světlo |
@@ -28,7 +30,7 @@
 | Zaseknutý (Stuck) | 🔴 červená, bliká | 6 |
 
 - **Vzhled**: měděné pouzdro, průhledné přední sklo, spodní zelená žárovka, horní a zadní mřížka, levá strana se žlutým plus a pravá s červeným mínus.
-- **Vnitřní golem** je vidět přes sklo, má svítící oči a animace podle stavu (idle, inspect, process, stuck).
+- **Vnitřní golem** je vidět přes sklo, má svítící oči a pomalejší animace podle stavu (idle, inspect, process, stuck).
 
 ### 🤖 Mini Copper Golem (`filtrovna:mini_copper_golem`)
 
@@ -38,8 +40,9 @@
   - předměty volně ležící na zemi,
   - měděné truhlice (všechny oxidované i navoskované varianty),
   - ender truhlice svého majitele (majitel musí být online do 16 bloků).
-- **Doručení**: předměty odnese k nejbližšímu Filtr bloku a vloží je do VSTUPU (0–8).
-- **Voskování**: pravý klik s pláství (`minecraft:honeycomb`) nastaví majitele a zastaví oxidaci.
+- **Doručení**: předměty odnese k nejbližšímu Filtr bloku. Pokud je vlevo vstupní truhla, vloží je do ní; pokud ne, upustí je na vstupní místo vlevo a blok si je nasaje.
+- **Rozlišování truhel u filtru**: mini golem ignoruje filtrační, vstupní a výstupní truhly u filtru. Nebude z výstupů nosit stejné předměty zpět do vstupu.
+- **Voskování**: pravý klik s pláství (`minecraft:honeycomb`) nastaví majitele a zastaví oxidaci. Vosk se spotřebuje.
 - **Čištění**: pravý klik se sekyrou odstraní vosk, případně sníží oxidaci o jeden stupeň.
 - **Oxidace**: Copper → Exposed → Weathered → Oxidized; každý stupeň snižuje rychlost o 15 %.
 
@@ -78,12 +81,12 @@ MBM
 
 ### Ovládání bloku
 
-- **Pravý klik na blok** otevře vlastní okno `CustomForm` se čtyřmi sekcemi a 36 sloty. Kliknutím na slot otevřeš editor (vzít předmět, vložit držený, vyprázdnit).
-- **Sneak + pravý klik s předmětem v ruce** vloží předmět přímo do VSTUPU.
-- **Přilehlá truhla** je volitelné skutečné truhlové UI; okno s ní pracuje. Filtr ji hledá přímo vedle bloku (i diagonálně).
-  - **Dvojitá truhla (54 slotů):** 1. řada VSTUP (0–8), 2. řada FILTR (9–17), 3. řada MATCH (18–26), 4. řada NE (27–35), 5.–6. řada volná.
-  - **Jednoduchá truhla nebo barel (27 slotů):** 1. řada VSTUP (0–8), 2. řada FILTR (9–17), 3. řada MATCH (18–22) + NE (23–26).
-- Bez přilehlé dvojité truhly okno pracuje s interním 37-slotovým inventářem golema; ten lze ovládat i příkazy `/scriptevent`.
+- **Pravý klik na blok** vypíše stav: jestli vidí filtrační truhlu, kolik je předmětů ve vstupu a výstupech, a jak je otočený golem.
+- **Sneak + pravý klik s předmětem v ruce** vloží předmět do vstupní truhly vlevo. Pokud vstupní truhla není, upustí ho na vstupní místo a blok si ho nasaje.
+- **Filtrační truhla** musí být přímo za blokem. Do ní dáš vzory.
+- **Vstupní truhla** je volitelná; bez ní blok sbírá předměty ze země vlevo.
+- **Výstupní truhly** jsou volitelné; bez nich blok vyhazuje předměty dolů/vpravo.
+- Truhly mohou být normální, pastové, barely i měděné (včetně oxidovaných a navoskovaných variant).
 
 ### Příkazy `/scriptevent`
 
@@ -96,15 +99,17 @@ MBM
 Příklady:
 
 ```
-/scriptevent filtrovna:set 0 8 minecraft:stone 64
-/scriptevent filtrovna:set 9 18 minecraft:diamond 1
-/scriptevent filtrovna:clear 28 36
+/scriptevent filtrovna:set 0 0 minecraft:diamond 1
+/scriptevent filtrovna:set 0 26 minecraft:diamond 1
+/scriptevent filtrovna:clear 0 26
 ```
+
+Příkazy `set` a `clear` pracují s **filtrační truhlou za blokem**.
 
 Příkaz najde blok, na který se díváte (do 8 bloků), nebo nejbližší Filtr do 16 bloků. Volitelně lze zadat souřadnice:
 
 ```
-/scriptevent filtrovna:set 100 64 200 9 18 minecraft:diamond 1
+/scriptevent filtrovna:set 100 64 200 0 0 minecraft:diamond 1
 ```
 
 ## 📁 Struktura projektu
@@ -138,7 +143,7 @@ Filtrovna/
 ## 🔧 Technické údaje
 
 - **Minecraft Bedrock**: 1.26.60 (testováno proti schématům 1.26.60)
-- **Script API**: `@minecraft/server` 2.11.0, `@minecraft/server-ui` 2.3.0
+- **Script API**: `@minecraft/server` 2.11.0
 - **Formát bloku**: `1.26.50`
 - **ID bloku**: `filtrovna:filtr`
 - **ID entit**: `filtrovna:golem_inside`, `filtrovna:mini_copper_golem`
@@ -146,7 +151,9 @@ Filtrovna/
 
 ## ⚠️ Poznámky
 
-- MATCH a NE jsou interní sekce inventáře vnitřního golema. Když je některá z nich plná, předmět se vyhodí do prostoru; addon sám neobsahuje hopperovou automatizaci pro plynulé vytahování z bloku.
+- Filtrační truhla za blokem je nutná. Vstupní a výstupní truhly jsou volitelné.
+- Když výstupní truhla chybí, předmět vypadne do prostoru. Když je plná, blok se zasekne.
+- Addon sám neobsahuje hopperovou automatizaci; výstupní truhly můžeš vybírat hopperem nebo ručně.
 - Ender truhlice jsou dostupné pouze tehdy, je-li majitel golema online a do 16 bloků od truhlice; Bedrock Script API neumožňuje bezpečně číst ender inventář konkrétního hráče.
 - Při zničení bloku se obsah vnitřního golema vysype do prostoru.
 
@@ -156,6 +163,6 @@ Projekt je volně šiřitelný pro osobní použití. Komerční použití vyža
 
 ---
 
-**Verze**: 1.1.1  
+**Verze**: 1.2.0  
 **Autor**: mnaukohutka  
 **Datum**: 2026

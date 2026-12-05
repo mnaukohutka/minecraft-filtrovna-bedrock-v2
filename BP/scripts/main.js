@@ -5,32 +5,15 @@ import {
   ItemTypes,
   EquipmentSlot,
 } from "@minecraft/server";
-import * as ui from "@minecraft/server-ui";
-
-const CustomForm = ui.CustomForm;
 
 const FILTER_ID = "filtrovna:filtr";
 const INSIDE_ID = "filtrovna:golem_inside";
 const MINI_ID = "filtrovna:mini_copper_golem";
 const DIMENSIONS = ["minecraft:overworld", "minecraft:nether", "minecraft:the_end"];
 
-const VSTUP = { start: 0, end: 8, size: 9 };
-const FILTR = { start: 9, end: 18, size: 10 };
-const MATCH = { start: 19, end: 27, size: 9 };
-const NE = { start: 28, end: 36, size: 9 };
-const SECTIONS = { vstup: VSTUP, filtr: FILTR, match: MATCH, ne: NE };
-const CHEST_LAYOUT = {
-  vstup: { start: 0, end: 8, size: 9 },
-  filtr: { start: 9, end: 17, size: 9 },
-  match: { start: 18, end: 26, size: 9 },
-  ne: { start: 27, end: 35, size: 9 },
-};
-const SMALL_CHEST_LAYOUT = {
-  vstup: { start: 0, end: 8, size: 9 },
-  filtr: { start: 9, end: 17, size: 9 },
-  match: { start: 18, end: 22, size: 5 },
-  ne: { start: 23, end: 26, size: 4 },
-};
+const FILTER_INSPECT_TICKS = 36;
+const FILTER_OUTPUT_TICKS = 24;
+const FILTER_STUCK_TICKS = 24;
 
 const OXIDATION = ["unoxidized", "exposed", "weathered", "oxidized"];
 const OXIDATION_FACTOR = {
@@ -45,6 +28,8 @@ const OXIDATION_INTERVAL_MS = 300000;
 const OXIDATION_CHANCE = 0.25;
 
 const spawnCooldown = new Map();
+const filterPending = new Map();
+const filterCooldowns = new Map();
 const filterKeys = new Set();
 const FILTER_KEYS_PROPERTY = "filtrovna:filter_keys";
 
@@ -235,13 +220,13 @@ function cardinalDirection(block) {
 function yawFor(block) {
   switch (cardinalDirection(block)) {
     case "north":
-      return 180;
-    case "east":
-      return 270;
-    case "west":
-      return 90;
-    default:
       return 0;
+    case "east":
+      return 90;
+    case "west":
+      return 270;
+    default:
+      return 180;
   }
 }
 
@@ -395,7 +380,10 @@ function onFilterPlaced(block, dimension) {
 }
 
 function onFilterBroken(block, dimension) {
-  filterKeys.delete(filterKey(block));
+  const key = filterKey(block);
+  filterKeys.delete(key);
+  filterPending.delete(key);
+  filterCooldowns.delete(key);
   saveFilterKeys();
   const center = { x: block.x + 0.5, y: block.y + 0.5, z: block.z + 0.5 };
   const golems = safeGetEntities(dimension, {
@@ -432,70 +420,179 @@ function onFilterBroken(block, dimension) {
   }
 }
 
-const FILTER_CONTAINER_IDS = new Set(["minecraft:chest", "minecraft:trapped_chest", "minecraft:barrel"]);
+const FILTER_CONTAINER_IDS = new Set([
+  "minecraft:chest",
+  "minecraft:trapped_chest",
+  "minecraft:barrel",
+  "minecraft:copper_chest",
+  "minecraft:exposed_copper_chest",
+  "minecraft:weathered_copper_chest",
+  "minecraft:oxidized_copper_chest",
+  "minecraft:waxed_copper_chest",
+  "minecraft:waxed_exposed_copper_chest",
+  "minecraft:waxed_weathered_copper_chest",
+  "minecraft:waxed_oxidized_copper_chest",
+]);
 
-function findAdjacentContainer(block) {
-  let best;
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        if (dx === 0 && dy === 0 && dz === 0) continue;
-        try {
-          const other = block.dimension.getBlock({
-            x: block.x + dx,
-            y: block.y + dy,
-            z: block.z + dz,
-          });
-          if (!other || !FILTER_CONTAINER_IDS.has(other.typeId)) continue;
-          const container = other.getComponent("minecraft:inventory")?.container;
-          if (!container) continue;
-          const distance = dx * dx + dy * dy + dz * dz;
-          if (!best || distance < best.distance) best = { container, distance };
-        } catch {}
-      }
-    }
+function frontOffset(block) {
+  switch (cardinalDirection(block)) {
+    case "north":
+      return { x: 0, z: -1 };
+    case "south":
+      return { x: 0, z: 1 };
+    case "east":
+      return { x: 1, z: 0 };
+    case "west":
+      return { x: -1, z: 0 };
+    default:
+      return { x: 0, z: 1 };
   }
-  return best?.container;
 }
 
-function getFilterInventory(block, golem) {
-  const chest = findAdjacentContainer(block);
-  if (chest && chest.size >= 36) {
-    return { container: chest, layout: CHEST_LAYOUT, external: true, kind: "double" };
-  }
-  if (chest && chest.size >= 27) {
-    return { container: chest, layout: SMALL_CHEST_LAYOUT, external: true, kind: "single" };
-  }
-  const inventory = getContainer(golem);
-  return inventory
-    ? { container: inventory, layout: SECTIONS, external: false, kind: "internal" }
-    : undefined;
+function behindOffset(block) {
+  const front = frontOffset(block);
+  return { x: -front.x, z: -front.z };
 }
 
-function filterHas(container, layout, typeId) {
-  for (let i = layout.filtr.start; i <= layout.filtr.end; i++) {
+function rightOffset(block) {
+  const left = vstupOffset(block);
+  return { x: -left.x, z: -left.z };
+}
+
+function findContainerAt(block, offset) {
+  try {
+    const other = block.dimension.getBlock({
+      x: block.x + offset.x,
+      y: block.y + (offset.y ?? 0),
+      z: block.z + offset.z,
+    });
+    if (!other || !FILTER_CONTAINER_IDS.has(other.typeId)) return undefined;
+    return other.getComponent("minecraft:inventory")?.container;
+  } catch {
+    return undefined;
+  }
+}
+
+function getFilterChest(block) {
+  return findContainerAt(block, behindOffset(block));
+}
+
+function getInputChest(block) {
+  return findContainerAt(block, vstupOffset(block));
+}
+
+function getMatchChest(block) {
+  return findContainerAt(block, { x: 0, y: -1, z: 0 });
+}
+
+function getNeChest(block) {
+  return findContainerAt(block, rightOffset(block));
+}
+
+function getInputLocation(block) {
+  const left = vstupOffset(block);
+  return {
+    x: block.x + 0.5 + left.x,
+    y: block.y + 0.5,
+    z: block.z + 0.5 + left.z,
+  };
+}
+
+function filterHas(container, typeId) {
+  for (let i = 0; i < container.size; i++) {
     const filter = container.getItem(i);
     if (filter && filter.typeId === typeId) return true;
   }
   return false;
 }
 
-function filterIsEmpty(container, layout) {
-  for (let i = layout.filtr.start; i <= layout.filtr.end; i++) {
+function filterIsEmpty(container) {
+  for (let i = 0; i < container.size; i++) {
     if (container.getItem(i)) return false;
   }
   return true;
+}
+
+function findGroundItem(block, dimension) {
+  const location = getInputLocation(block);
+  let best;
+  for (const entity of safeGetEntities(dimension, {
+    type: "minecraft:item",
+    location,
+    maxDistance: 1.5,
+  })) {
+    let item;
+    try {
+      item = entity.getComponent("minecraft:item")?.itemStack;
+    } catch {
+      continue;
+    }
+    if (!item) continue;
+    const d = distanceSq(entity.location, location);
+    if (!best || d < best.distance) best = { entity, item, distance: d };
+  }
+  return best;
+}
+
+function consumeGroundItem(entity, amount) {
+  try {
+    const component = entity.getComponent("minecraft:item");
+    const current = component?.itemStack;
+    if (!current) return;
+    if (amount >= current.amount) {
+      safeRemove(entity);
+      return;
+    }
+    const copy = current.clone();
+    copy.amount -= amount;
+    component.itemStack = copy;
+  } catch (err) {
+    logErr("consumeGround", err);
+  }
+}
+
+function getInputSource(block, dimension) {
+  const chest = getInputChest(block);
+  if (chest) {
+    const slot = firstNonEmpty(chest, 0, chest.size - 1);
+    if (slot >= 0) {
+      const item = chest.getItem(slot);
+      if (item) {
+        return {
+          item,
+          consume(amount) {
+            const current = chest.getItem(slot);
+            if (!current) return;
+            if (amount >= current.amount) chest.setItem(slot, undefined);
+            else {
+              const copy = current.clone();
+              copy.amount -= amount;
+              chest.setItem(slot, copy);
+            }
+          },
+        };
+      }
+    }
+  }
+  const ground = findGroundItem(block, dimension);
+  if (!ground) return undefined;
+  return {
+    item: ground.item,
+    consume(amount) {
+      consumeGroundItem(ground.entity, amount);
+    },
+  };
 }
 
 function outputDropLocation(block, matched) {
   if (matched) {
     return { x: block.x + 0.5, y: block.y - 0.3, z: block.z + 0.5 };
   }
-  const offset = vstupOffset(block);
+  const right = rightOffset(block);
   return {
-    x: block.x + 0.5 - offset.x,
+    x: block.x + 0.5 + right.x * 0.8,
     y: block.y + 0.5,
-    z: block.z + 0.5 - offset.z,
+    z: block.z + 0.5 + right.z * 0.8,
   };
 }
 
@@ -520,13 +617,89 @@ function tickFilter(block, dimension) {
   if (!golem) return;
   keepGolemInPlace(golem, block);
 
-  const active = getFilterInventory(block, golem);
-  if (!active) return;
-  const inventory = active.container;
-  const layout = active.layout;
+  const filterChest = getFilterChest(block);
+  if (!filterChest) {
+    setStatus(block, golem, "idle");
+    return;
+  }
 
-  const inputSlot = firstNonEmpty(inventory, layout.vstup.start, layout.vstup.end);
-  if (inputSlot < 0) {
+  const key = filterKey(block);
+  const now = system.currentTick;
+  const pending = filterPending.get(key);
+
+  if (pending) {
+    if (now < pending.at) return;
+    const source = getInputSource(block, dimension);
+    if (!source) {
+      filterPending.delete(key);
+      setStatus(block, golem, "idle");
+      return;
+    }
+    const item = source.item;
+    const matched = filterIsEmpty(filterChest) || filterHas(filterChest, item.typeId);
+    const outputChest = matched ? getMatchChest(block) : getNeChest(block);
+
+    let moved = 0;
+    if (outputChest) {
+      moved = insertIntoSection(outputChest, 0, outputChest.size - 1, item);
+    }
+    if (moved > 0) {
+      source.consume(moved);
+      filterPending.delete(key);
+      filterCooldowns.set(key, now + FILTER_OUTPUT_TICKS);
+      setStatus(block, golem, matched ? "match" : "ne");
+      try {
+        setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
+      } catch {}
+      return;
+    }
+
+    const dropLocation = outputDropLocation(block, matched);
+    let stuck = 0;
+    try {
+      stuck = Number(getBlockDynamic(block, "filtrovna:stuck_ticks") ?? 0) || 0;
+    } catch {}
+
+    if (!isSpaceFree(dimension, dropLocation)) {
+      stuck++;
+      try {
+        setBlockDynamic(block, "filtrovna:stuck_ticks", stuck);
+      } catch {}
+      filterPending.delete(key);
+      filterCooldowns.set(key, now + FILTER_STUCK_TICKS);
+      setStatus(block, golem, "stuck");
+      setBlink(block, Math.floor(stuck / 5) % 2 === 0);
+      return;
+    }
+
+    try {
+      dimension.spawnItem(item, dropLocation);
+      source.consume(item.amount);
+      filterPending.delete(key);
+      filterCooldowns.set(key, now + FILTER_OUTPUT_TICKS);
+      setStatus(block, golem, "drop");
+      try {
+        setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
+        setBlockDynamic(block, "filtrovna:drop_until", Date.now() + 1000);
+      } catch {}
+    } catch (err) {
+      logErr("drop", err);
+      stuck++;
+      try {
+        setBlockDynamic(block, "filtrovna:stuck_ticks", stuck);
+      } catch {}
+      filterPending.delete(key);
+      filterCooldowns.set(key, now + FILTER_STUCK_TICKS);
+      setStatus(block, golem, "stuck");
+      setBlink(block, Math.floor(stuck / 5) % 2 === 0);
+    }
+    return;
+  }
+
+  if (now < (filterCooldowns.get(key) ?? 0)) return;
+
+  const source = getInputSource(block, dimension);
+  if (!source) {
     let dropUntil = 0;
     try {
       dropUntil = Number(getBlockDynamic(block, "filtrovna:drop_until") ?? 0) || 0;
@@ -538,65 +711,11 @@ function tickFilter(block, dimension) {
     return;
   }
 
-  const item = inventory.getItem(inputSlot);
-  if (!item) return;
-
+  filterPending.set(key, { at: now + FILTER_INSPECT_TICKS });
   try {
     setBlockDynamic(block, "filtrovna:drop_until", 0);
   } catch {}
   setStatus(block, golem, "processing");
-
-  const emptyFilter = filterIsEmpty(inventory, layout);
-  const matched = emptyFilter || filterHas(inventory, layout, item.typeId);
-  const target = matched ? layout.match : layout.ne;
-
-  const moved = insertIntoSection(inventory, target.start, target.end, item);
-  if (moved > 0) {
-    if (moved >= item.amount) inventory.setItem(inputSlot, undefined);
-    else {
-      item.amount -= moved;
-      inventory.setItem(inputSlot, item);
-    }
-    setStatus(block, golem, matched ? "match" : "ne");
-    try {
-      setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
-    } catch {}
-    return;
-  }
-
-  const dropLocation = outputDropLocation(block, matched);
-  let stuck = 0;
-  try {
-    stuck = Number(getBlockDynamic(block, "filtrovna:stuck_ticks") ?? 0) || 0;
-  } catch {}
-
-  if (!isSpaceFree(dimension, dropLocation)) {
-    stuck++;
-    try {
-      setBlockDynamic(block, "filtrovna:stuck_ticks", stuck);
-    } catch {}
-    setStatus(block, golem, "stuck");
-    setBlink(block, Math.floor(stuck / 5) % 2 === 0);
-    return;
-  }
-
-  try {
-    dimension.spawnItem(item, dropLocation);
-    inventory.setItem(inputSlot, undefined);
-    setStatus(block, golem, "drop");
-    try {
-      setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
-      setBlockDynamic(block, "filtrovna:drop_until", Date.now() + 1000);
-    } catch {}
-  } catch (err) {
-    logErr("drop", err);
-    stuck++;
-    try {
-      setBlockDynamic(block, "filtrovna:stuck_ticks", stuck);
-    } catch {}
-    setStatus(block, golem, "stuck");
-    setBlink(block, Math.floor(stuck / 5) % 2 === 0);
-  }
 }
 
 function applyOxidation(golem, level) {
@@ -711,6 +830,71 @@ function isCopperChest(typeId) {
   return typeId.startsWith("minecraft:") && typeId.includes("copper_chest");
 }
 
+function isDirectFilterChest(block) {
+  const offsets = [
+    { x: 1, y: 0, z: 0 },
+    { x: -1, y: 0, z: 0 },
+    { x: 0, y: 1, z: 0 },
+    { x: 0, y: -1, z: 0 },
+    { x: 0, y: 0, z: 1 },
+    { x: 0, y: 0, z: -1 },
+  ];
+  for (const offset of offsets) {
+    let filter;
+    try {
+      filter = block.dimension.getBlock({
+        x: block.x + offset.x,
+        y: block.y + offset.y,
+        z: block.z + offset.z,
+      });
+    } catch {
+      continue;
+    }
+    if (!filter || filter.typeId !== FILTER_ID) continue;
+    const positions = [
+      behindOffset(filter),
+      vstupOffset(filter),
+      rightOffset(filter),
+      { x: 0, y: -1, z: 0 },
+    ];
+    for (const position of positions) {
+      if (
+        block.x === filter.x + position.x &&
+        block.y === filter.y + (position.y ?? 0) &&
+        block.z === filter.z + position.z
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isFilterChestBlock(block) {
+  if (isDirectFilterChest(block)) return true;
+  for (const offset of [
+    { x: 1, y: 0, z: 0 },
+    { x: -1, y: 0, z: 0 },
+    { x: 0, y: 0, z: 1 },
+    { x: 0, y: 0, z: -1 },
+  ]) {
+    let neighbor;
+    try {
+      neighbor = block.dimension.getBlock({
+        x: block.x + offset.x,
+        y: block.y,
+        z: block.z + offset.z,
+      });
+    } catch {
+      continue;
+    }
+    if (neighbor && FILTER_CONTAINER_IDS.has(neighbor.typeId) && isDirectFilterChest(neighbor)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function findNearbyChest(golem, dimension) {
   const base = {
     x: Math.floor(golem.location.x),
@@ -725,6 +909,7 @@ function findNearbyChest(golem, dimension) {
         const block = dimension.getBlock({ x: base.x + dx, y: base.y + dy, z: base.z + dz });
         if (!block) continue;
         if (!isCopperChest(block.typeId) && block.typeId !== "minecraft:ender_chest") continue;
+        if (isFilterChestBlock(block)) continue;
         if (block.typeId === "minecraft:ender_chest") {
           let ownerId;
           try {
@@ -826,15 +1011,13 @@ function tickMiniGolem(golem, dimension) {
       };
       if (distanceSq(golem.location, side) <= 12.25) {
         const inside = ensureFilter(found.block, dimension, true);
-        const active = inside ? getFilterInventory(found.block, inside) : undefined;
-        const destination = active?.container;
-        const layout = active?.layout;
-        if (destination && layout) {
-          let moved = 0;
-          for (let i = 0; i < inventory.size; i++) {
-            const item = inventory.getItem(i);
-            if (!item) continue;
-            const amount = insertIntoSection(destination, layout.vstup.start, layout.vstup.end, item);
+        const inputChest = getInputChest(found.block);
+        let moved = 0;
+        for (let i = 0; i < inventory.size; i++) {
+          const item = inventory.getItem(i);
+          if (!item) continue;
+          if (inputChest) {
+            const amount = insertIntoSection(inputChest, 0, inputChest.size - 1, item);
             if (amount > 0) {
               if (amount >= item.amount) inventory.setItem(i, undefined);
               else {
@@ -843,18 +1026,24 @@ function tickMiniGolem(golem, dimension) {
               }
               moved += amount;
             }
-            if (destination.emptySlotsCount === 0) break;
-          }
-          if (moved > 0) {
-            setStatus(found.block, inside, "processing");
+            if (inputChest.emptySlotsCount === 0) break;
+          } else {
             try {
-              dimension.playSound(
-                "mob.copper_golem.chest_interaction.put_item",
-                golem.location,
-                { volume: 1, pitch: 1 },
-              );
+              dimension.spawnItem(item.clone(), getInputLocation(found.block));
+              inventory.setItem(i, undefined);
+              moved += item.amount;
             } catch {}
           }
+        }
+        if (moved > 0) {
+          setStatus(found.block, inside, "processing");
+          try {
+            dimension.playSound(
+              "mob.copper_golem.chest_interaction.put_item",
+              golem.location,
+              { volume: 1, pitch: 1 },
+            );
+          } catch {}
         }
       }
     }
@@ -1036,234 +1225,69 @@ const STATUS_TEXT = {
 };
 
 function insertHeldItem(player, block, golem, held) {
-  const active = getFilterInventory(block, golem);
-  if (!active) {
-    player.sendMessage({ translate: "filtrovna.msg.no_inventory" });
-    return;
-  }
-  const moved = insertIntoSection(
-    active.container,
-    active.layout.vstup.start,
-    active.layout.vstup.end,
-    held,
-  );
-  if (moved <= 0) {
-    player.sendMessage({ translate: "filtrovna.msg.input_full" });
-    return;
-  }
-  consumeHeldItem(player, held, moved);
-  player.sendMessage({ translate: "filtrovna.msg.inserted", with: [String(moved)] });
-}
-
-function takeFromSlot(player, container, index) {
-  const item = container.getItem(index);
-  if (!item) return;
-  const inventory = getContainer(player);
-  if (!inventory) return;
-  try {
-    const leftover = inventory.addItem(item.clone());
-    container.setItem(index, leftover ?? undefined);
-  } catch (err) {
-    logErr("takeSlot", err);
-  }
-}
-
-function insertHeldIntoSlot(player, container, index) {
-  const held = getHeldItem(player);
-  if (!held) {
-    player.sendMessage({ translate: "filtrovna.msg.no_held" });
-    return;
-  }
-  const existing = container.getItem(index);
-  if (!existing) {
-    container.setItem(index, held.clone());
-    consumeHeldItem(player, held, held.amount);
-    return;
-  }
-  if (existing.typeId !== held.typeId) {
-    player.sendMessage({ translate: "filtrovna.msg.slot_occupied" });
-    return;
-  }
-  const room = (existing.maxAmount ?? 64) - existing.amount;
-  if (room <= 0) {
-    player.sendMessage({ translate: "filtrovna.msg.slot_full" });
-    return;
-  }
-  const move = Math.min(room, held.amount);
-  existing.amount += move;
-  container.setItem(index, existing);
-  consumeHeldItem(player, held, move);
-}
-
-function openSlotEditor(player, block, golem, index) {
-  if (typeof CustomForm !== "function") return;
-  const active = getFilterInventory(block, golem);
-  if (!active) return;
-  const { container } = active;
-  const item = container.getItem(index);
-  let editor;
-  try {
-    editor = new CustomForm(player, `§6Filtrovna §7— slot ${index}`);
-  } catch (err) {
-    logErr("customFormSlotCreate", err);
-    showFilterStatus(player, block, golem);
-    return;
-  }
-  editor.label(item ? `§f${item.typeId} §7x${item.amount}` : "§8Prázdný slot");
-
-  const closeAndReopen = () => {
-    try {
-      editor.close();
-    } catch {}
-    system.run(() => openFilterWindow(player, block, golem));
-  };
-
-  editor.button({ translate: "filtrovna.ui.take" }, () => {
-    takeFromSlot(player, container, index);
-    closeAndReopen();
-  });
-  editor.button({ translate: "filtrovna.ui.insert_held_slot" }, () => {
-    insertHeldIntoSlot(player, container, index);
-    closeAndReopen();
-  });
-  editor.button({ translate: "filtrovna.ui.clear" }, () => {
-    container.setItem(index, undefined);
-    closeAndReopen();
-  });
-  editor.button({ translate: "filtrovna.ui.back" }, closeAndReopen);
-  editor.closeButton();
-  try {
-    editor.show().catch((err) => {
-      logErr("customFormSlot", err);
-      showFilterStatus(player, block, golem);
-    });
-  } catch (err) {
-    logErr("customFormSlot", err);
-    showFilterStatus(player, block, golem);
-  }
-}
-
-function openFilterWindow(player, block, golem) {
-  if (typeof CustomForm !== "function") {
-    showFilterStatus(player, block, golem);
-    return;
-  }
-  const active = getFilterInventory(block, golem);
-  if (!active) {
-    player.sendMessage({ translate: "filtrovna.msg.no_inventory" });
-    return;
-  }
-  const { container, layout } = active;
-  let form;
-  try {
-    form = new CustomForm(player, "§6Filtrovna");
-  } catch (err) {
-    logErr("customFormCreate", err);
-    showFilterStatus(player, block, golem);
-    return;
-  }
-  const title =
-    active.kind === "double"
-      ? "§6Filtrovna §7— dvojitá truhla"
-      : active.kind === "single"
-        ? "§6Filtrovna §7— truhla"
-        : "§6Filtrovna §7— vnitřní inventář";
-  form.header(title);
-  form.label(
-    `§7Vstup: §f${countItemsIn(container, layout.vstup)}§7 | Filtr: §f${countItemsIn(container, layout.filtr)}§7 | Match: §f${countItemsIn(container, layout.match)}§7 | NE: §f${countItemsIn(container, layout.ne)}`,
-  );
-
-  const sections = [
-    ["VSTUP", layout.vstup],
-    ["FILTR", layout.filtr],
-    ["MATCH", layout.match],
-    ["NE", layout.ne],
-  ];
-  for (const [title, section] of sections) {
-    form.header(`§e${title} §7(${section.start}–${section.end})`);
-    for (let i = section.start; i <= section.end; i++) {
-      const item = container.getItem(i);
-      const label = item
-        ? `§7${i}: §f${item.typeId} §7x${item.amount}`
-        : `§7${i}: §8(prázdný)`;
-      form.button(label, () => {
-        try {
-          form.close();
-        } catch {}
-        system.run(() => openSlotEditor(player, block, golem, i));
-      });
+  if (!held) return;
+  const inputChest = getInputChest(block);
+  if (inputChest) {
+    const moved = insertIntoSection(inputChest, 0, inputChest.size - 1, held);
+    if (moved <= 0) {
+      player.sendMessage({ translate: "filtrovna.msg.input_full" });
+      return;
     }
+    consumeHeldItem(player, held, moved);
+    player.sendMessage({ translate: "filtrovna.msg.inserted", with: [String(moved)] });
+    return;
   }
-
-  form.label(
-    active.kind === "double"
-      ? "§7Truhla: 1. řada VSTUP, 2. řada FILTR, 3. řada MATCH, 4. řada NE."
-      : active.kind === "single"
-        ? "§7Truhla: 1. řada VSTUP, 2. řada FILTR, 3. řada MATCH (5) + NE (4)."
-        : "§7Přidej vedle filtru truhlu pro skutečné truhlové UI.",
-  );
-  form.closeButton();
   try {
-    form.show().catch((err) => {
-      logErr("customForm", err);
-      showFilterStatus(player, block, golem);
-    });
+    block.dimension.spawnItem(held.clone(), getInputLocation(block));
+    consumeHeldItem(player, held, held.amount);
+    player.sendMessage({ translate: "filtrovna.msg.inserted", with: [String(held.amount)] });
   } catch (err) {
-    logErr("customForm", err);
-    showFilterStatus(player, block, golem);
+    logErr("insertHeld", err);
   }
 }
 
 function showFilterStatus(player, block, golem) {
-  const active = getFilterInventory(block, golem);
-  const container = active?.container;
-  const layout = active?.layout;
-
-  const inputCount = container ? countItemsIn(container, layout.vstup) : 0;
-  const filterCount = container ? countItemsIn(container, layout.filtr) : 0;
-  const matchCount = container ? countItemsIn(container, layout.match) : 0;
-  const neCount = container ? countItemsIn(container, layout.ne) : 0;
+  const filterChest = getFilterChest(block);
+  const inputChest = getInputChest(block);
+  const matchChest = getMatchChest(block);
+  const neChest = getNeChest(block);
+  const ground = inputChest ? undefined : findGroundItem(block, block.dimension);
 
   let status = "idle";
   try {
     status = block.permutation.getState("filtrovna:status") ?? "idle";
   } catch {}
 
-  const hint =
-    active?.kind === "double"
-      ? "§7Dvojitá truhla: 1. řada VSTUP, 2. řada FILTR, 3. řada MATCH, 4. řada NE. Sneak + klik vloží předmět.§r"
-      : active?.kind === "single"
-        ? "§7Jednoduchá truhla: 1. řada VSTUP, 2. řada FILTR, 3. řada MATCH (5) + NE (4). Pro 4×9 použij dvojitou.§r"
-        : "§7Přidej vedle filtru dvojitou truhlu (54 slotů). Sneak + klik vloží předmět do VSTUPU.§r";
+  const filterInfo = filterChest ? `${countItems(filterChest)} ks` : "§cchybí";
+  const inputInfo = inputChest
+    ? `${countItems(inputChest)} ks`
+    : ground
+      ? "předmět na zemi"
+      : "prázdno";
+  const matchInfo = matchChest ? `${countItems(matchChest)} ks` : "vyhazuje dolů";
+  const neInfo = neChest ? `${countItems(neChest)} ks` : "vyhazuje vpravo";
+  const hint = filterChest
+    ? "§7Truhla za blokem = filtr, vlevo = vstup, dole = MATCH, vpravo = NE.§r"
+    : "§cPolož truhlu přímo za blok — ta drží filtrační vzory.§r";
 
   player.sendMessage(
     `§6Filtrovna§r\nStav: §e${STATUS_TEXT[status] ?? status}§r\n` +
-      `Vstup: §f${inputCount}§r | Filtr: §f${filterCount}§r | Match: §f${matchCount}§r | NE: §f${neCount}§r\n` +
+      `Filtr (za blokem): §f${filterInfo}§r\n` +
+      `Vstup (vlevo): §f${inputInfo}§r\n` +
+      `MATCH (dole): §f${matchInfo}§r\n` +
+      `NE (vpravo): §f${neInfo}§r\n` +
       hint,
   );
 }
 
-function validRange(start, end) {
+function validRange(start, end, max) {
   return (
     Number.isInteger(start) &&
     Number.isInteger(end) &&
     start >= 0 &&
-    end <= 36 &&
+    end < max &&
     start <= end
   );
-}
-
-function mapSectionRange(start, end, layout) {
-  const known = [
-    [0, 8, layout.vstup],
-    [9, 18, layout.filtr],
-    [19, 27, layout.match],
-    [28, 36, layout.ne],
-  ];
-  for (const [from, to, section] of known) {
-    if (start === from && end === to) return [section.start, section.end];
-  }
-  return [start, end];
 }
 
 function findNearestFilterBlock(dimension, location, radius) {
@@ -1464,7 +1488,7 @@ world.afterEvents.playerInteractWithBlock.subscribe((event) => {
     return;
   }
 
-  system.run(() => openFilterWindow(player, event.block, golem));
+  system.run(() => showFilterStatus(player, event.block, golem));
 });
 
 world.afterEvents.playerInteractWithEntity.subscribe((event) => {
@@ -1472,7 +1496,7 @@ world.afterEvents.playerInteractWithEntity.subscribe((event) => {
   if (target.typeId !== MINI_ID) return;
 
   const player = event.player;
-  const held = event.itemStack;
+  const held = event.itemStack ?? getHeldItem(player);
   if (!held) return;
 
   if (held.typeId === "minecraft:honeycomb") {
@@ -1481,7 +1505,30 @@ world.afterEvents.playerInteractWithEntity.subscribe((event) => {
       waxed = target.getProperty("filtrovna:is_waxed") === true;
     } catch {}
     if (waxed) {
-      player.sendMessage({ translate: "filtrovna.msg.already_waxed" });
+      let owner;
+      try {
+        owner = target.getDynamicProperty("filtrovna:owner");
+      } catch {}
+      if (owner) {
+        player.sendMessage({ translate: "filtrovna.msg.already_waxed" });
+        return;
+      }
+      try {
+        target.setDynamicProperty("filtrovna:owner", player.id);
+        target.setDynamicProperty("filtrovna:owner_name", player.name);
+      } catch (err) {
+        logErr("waxOwner", err);
+        return;
+      }
+      consumeHeldItem(player, held, 1);
+      try {
+        target.dimension.playSound("mob.copper_golem.spin", target.location, {
+          volume: 1,
+          pitch: 1,
+        });
+        target.dimension.spawnParticle("minecraft:wax_on", target.location);
+      } catch {}
+      player.sendMessage({ translate: "filtrovna.msg.waxed" });
       return;
     }
     try {
@@ -1575,8 +1622,10 @@ system.afterEvents.scriptEventReceive.subscribe(
     }
 
     const golem = ensureFilter(block, block.dimension, true);
-    const active = golem ? getFilterInventory(block, golem) : undefined;
-    const inventory = active?.container;
+    const filterChest = getFilterChest(block);
+    const inputChest = getInputChest(block);
+    const matchChest = getMatchChest(block);
+    const neChest = getNeChest(block);
 
     if (id === "filtrovna:debug") {
       const rotation = golem?.getRotation?.();
@@ -1584,37 +1633,34 @@ system.afterEvents.scriptEventReceive.subscribe(
       try {
         direction = block.permutation.getState("minecraft:cardinal_direction") ?? "?";
       } catch {}
-      const counts = active
-        ? `VSTUP=${countItemsIn(inventory, active.layout.vstup)} FILTR=${countItemsIn(inventory, active.layout.filtr)} MATCH=${countItemsIn(inventory, active.layout.match)} NE=${countItemsIn(inventory, active.layout.ne)}`
-        : "bez inventáře";
+      const describe = (name, container) =>
+        container ? `${name}=${countItems(container)}ks/${container.size}` : `${name}=chybí`;
+      const ground = inputChest ? undefined : findGroundItem(block, block.dimension);
       sendFeedback(
         player,
         `§6Filtrovna debug§r\n` +
           `blok: ${block.x},${block.y},${block.z} směr=${direction}\n` +
-          `aktivní: ${active?.kind ?? "none"} size=${inventory?.size ?? 0}\n` +
+          `${describe("filtr", filterChest)} ${describe("vstup", inputChest)} ${describe("match", matchChest)} ${describe("ne", neChest)}\n` +
+          `zem: ${ground ? "předmět" : "prázdno"}\n` +
           `golem: ${golem ? `${golem.id} rot=${rotation?.x ?? "?"}/${rotation?.y ?? "?"}` : "chybí"}\n` +
-          `klíč: ${filterKeys.has(filterKey(block)) ? "ano" : "ne"} (celkem ${filterKeys.size})\n` +
-          counts,
+          `klíč: ${filterKeys.has(filterKey(block)) ? "ano" : "ne"} (celkem ${filterKeys.size})`,
       );
       return;
     }
 
-    if (!inventory) {
-      sendFeedback(player, { translate: "filtrovna.msg.no_inventory" });
+    if (!filterChest) {
+      sendFeedback(player, { translate: "filtrovna.msg.no_filter_chest" });
       return;
     }
 
     if (id === "filtrovna:clear") {
-      const [start, end] = mapSectionRange(
-        parseInt(args[index] ?? "", 10),
-        parseInt(args[index + 1] ?? "", 10),
-        active.layout,
-      );
-      if (!validRange(start, end)) {
+      const start = parseInt(args[index] ?? "", 10);
+      const end = parseInt(args[index + 1] ?? "", 10);
+      if (!validRange(start, end, filterChest.size)) {
         sendFeedback(player, { translate: "filtrovna.msg.bad_range" });
         return;
       }
-      for (let i = start; i <= end; i++) inventory.setItem(i, undefined);
+      for (let i = start; i <= end; i++) filterChest.setItem(i, undefined);
       sendFeedback(player, {
         translate: "filtrovna.msg.cleared",
         with: [String(start), String(end)],
@@ -1622,24 +1668,21 @@ system.afterEvents.scriptEventReceive.subscribe(
       return;
     }
 
-    const [start, end] = mapSectionRange(
-      parseInt(args[index] ?? "", 10),
-      parseInt(args[index + 1] ?? "", 10),
-      active.layout,
-    );
+    const start = parseInt(args[index] ?? "", 10);
+    const end = parseInt(args[index + 1] ?? "", 10);
     const rawItemId = args[index + 2];
     const amount = Math.max(
       1,
       Math.min(64, parseInt(args[index + 3] ?? "1", 10) || 1),
     );
 
-    if (!validRange(start, end) || !rawItemId) {
+    if (!validRange(start, end, filterChest.size) || !rawItemId) {
       sendFeedback(player, { translate: "filtrovna.msg.bad_range" });
       return;
     }
 
     if (rawItemId === "air" || rawItemId === "minecraft:air") {
-      for (let i = start; i <= end; i++) inventory.setItem(i, undefined);
+      for (let i = start; i <= end; i++) filterChest.setItem(i, undefined);
       sendFeedback(player, {
         translate: "filtrovna.msg.cleared",
         with: [String(start), String(end)],
@@ -1655,7 +1698,7 @@ system.afterEvents.scriptEventReceive.subscribe(
     }
 
     for (let i = start; i <= end; i++) {
-      inventory.setItem(i, makeStack(itemType, amount));
+      filterChest.setItem(i, makeStack(itemType, amount));
     }
     sendFeedback(player, {
       translate: "filtrovna.msg.set",

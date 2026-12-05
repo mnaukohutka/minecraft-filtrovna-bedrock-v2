@@ -52,3 +52,4 @@ filtrovna.msg.already_clean=§eThe golem is already clean.
 
 item.spawn_egg.entity.filtrovna:mini_copper_golem.name=Mini Copper Golem
 filtrovna.msg.filter_saved=§aFilter saved.
+filtrovna.msg.no_filter_chest=§cThe filter chest behind the block is missing.

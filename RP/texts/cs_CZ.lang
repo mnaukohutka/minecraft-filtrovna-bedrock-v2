@@ -52,3 +52,4 @@ filtrovna.msg.already_clean=§eGolem je již čistý.
 
 item.spawn_egg.entity.filtrovna:mini_copper_golem.name=Mini měděný golem
 filtrovna.msg.filter_saved=§aFiltr uložen.
+filtrovna.msg.no_filter_chest=§cChybí filtrační truhla za blokem.

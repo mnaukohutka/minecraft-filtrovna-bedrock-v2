@@ -93,23 +93,42 @@
       "minecraft:behavior.random_look_around": {
         "priority": 9
       },
-      "minecraft:interact": {
-        "interactions": [
-          {
-            "on_interact": {
-              "event": "filtrovna:wax_golem",
-              "target": "self"
-            },
-            "use_item": false,
-            "hurt_item": 0,
-            "play_sounds": [],
-            "swing": true
-          }
-        ]
-      },
       "minecraft:pushable": {
         "is_pushable": true,
         "is_pushable_by_piston": true
+      },
+      "minecraft:interact": {
+        "interactions": [
+          {
+            "interact_text": "action.interact.wax_on",
+            "on_interact": {
+              "event": "filtrovna:wax_golem",
+              "filters": {
+                "all_of": [
+                  {
+                    "domain": "filtrovna:is_waxed",
+                    "test": "bool_property",
+                    "value": false
+                  },
+                  {
+                    "subject": "other",
+                    "test": "is_family",
+                    "value": "player"
+                  },
+                  {
+                    "domain": "hand",
+                    "subject": "other",
+                    "test": "has_equipment",
+                    "value": "honeycomb"
+                  }
+                ]
+              }
+            },
+            "use_item": false,
+            "hurt_item": 0,
+            "swing": true
+          }
+        ]
       }
     },
     "component_groups": {
@@ -193,7 +212,11 @@
           ]
         }
       },
-      "filtrovna:wax_golem": {}
+      "filtrovna:wax_golem": {
+        "set_property": {
+          "filtrovna:is_waxed": true
+        }
+      }
     }
   }
 }
