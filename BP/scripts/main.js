@@ -144,8 +144,23 @@ function firstItem(container) {
   return undefined;
 }
 
+const lastHeld = new Map();
+
 function setHeldItem(entity, item) {
   if (!entity || !entity.isValid) return;
+  const next = item ? item.typeId : undefined;
+  if (lastHeld.get(entity.id) !== next) {
+    lastHeld.set(entity.id, next);
+    try {
+      if (!item) {
+        entity.runCommand("replaceitem entity @s slot.weapon.mainhand 0 air 0");
+      } else {
+        entity.runCommand(
+          `replaceitem entity @s slot.weapon.mainhand 0 ${item.typeId} 1`,
+        );
+      }
+    } catch {}
+  }
   try {
     const equippable = entity.getComponent("minecraft:equippable");
     if (!equippable) return;
@@ -298,10 +313,49 @@ function setGolemStatus(golem, status) {
   } catch {}
 }
 
+const ACTION_SOUNDS = {
+  processing: { sound: "mob.copper_golem.spin", volume: 0.45, pitch: 1.25 },
+  match: { sound: "mob.copper_golem.chest_interaction.put_item", volume: 0.75, pitch: 1.2 },
+  ne: { sound: "mob.copper_golem.chest_interaction.take_item", volume: 0.7, pitch: 0.9 },
+  drop: { sound: "mob.copper_golem.chest_interaction.put_item_fail", volume: 0.7, pitch: 1.1 },
+  stuck: { sound: "mob.copper_golem.hurt", volume: 0.5, pitch: 0.75 },
+};
+const idleSoundAt = new Map();
+
+function playActionSound(golem, status) {
+  const action = ACTION_SOUNDS[status];
+  if (!action) return;
+  try {
+    golem.dimension.playSound(action.sound, golem.location, {
+      volume: action.volume,
+      pitch: action.pitch,
+    });
+  } catch {}
+}
+
+function maybeIdleSound(block, golem) {
+  const key = filterKey(block);
+  const now = Date.now();
+  if (now < (idleSoundAt.get(key) ?? 0)) return;
+  idleSoundAt.set(key, now + 8000 + Math.random() * 7000);
+  try {
+    golem.dimension.playSound("mob.copper_golem.spin", golem.location, {
+      volume: 0.25,
+      pitch: 1.35,
+    });
+  } catch {}
+}
+
 function setStatus(block, golem, status) {
+  let previous;
+  try {
+    previous = golem?.getProperty("filtrovna:status");
+  } catch {}
   setBlockStatus(block, status);
   if (golem) setGolemStatus(golem, status);
   if (status !== "stuck") setBlink(block, false);
+  if (golem && previous !== status) playActionSound(golem, status);
+  if (golem && status === "idle") maybeIdleSound(block, golem);
 }
 
 function getGolem(block) {
@@ -457,6 +511,7 @@ function onFilterBroken(block, dimension) {
   filterPending.delete(key);
   filterCooldowns.delete(key);
   spawnGrace.delete(key);
+  idleSoundAt.delete(key);
   saveFilterKeys();
   const center = { x: block.x + 0.5, y: block.y + 0.5, z: block.z + 0.5 };
   const golems = safeGetEntities(dimension, {

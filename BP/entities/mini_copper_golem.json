@@ -130,13 +130,6 @@
           }
         ]
       },
-      "minecraft:equippable": {
-        "slots": [
-          {
-            "slot": 4
-          }
-        ]
-      },
       "minecraft:equipment": {
         "slot_drop_chance": [
           {

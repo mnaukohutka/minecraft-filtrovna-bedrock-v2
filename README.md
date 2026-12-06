@@ -33,15 +33,18 @@
 
 - **Vzhled**: měděné pouzdro, průhledné přední sklo, spodní zelená žárovka, horní a zadní mřížka, levá strana se žlutým plus a pravá s červeným mínus.
 - **Vnitřní golem** je vidět přes sklo, má svítící oči a pomalejší animace podle stavu (idle, inspect, process, stuck).
-- **Drží předmět v ruce**: když zrovna kontroluje nebo přesouvá předmět, má ho viditelně v pravé ruce.
-- **Pohupuje se**: když nemá co dělat, lehce se pohupuje, otáčí hlavou a posouvá rukama i nohama.
+- **Drží předmět v ruce**: když zrovna kontroluje nebo přesouvá předmět, má ho viditelně v pravé ruce. Tentokrát je předmět nastavený přímo do hlavní ruky (`slot.weapon.mainhand`), takže se skutečně vykreslí.
+- **Pohupuje se a přešlapuje**: když nemá co dělat, pohupuje se, otáčí se do stran, přešlapuje a posouvá rukama i nohama.
+- **Hýbe se i při třídění**: při kontrole a přesunu se předklání, otáčí a naznačuje práci rukama.
+- **Zvuky podle akce**: jiný zvuk při kontrole, jiný při MATCH, jiný při NE, jiný při vyhození a jiný při zaseknutí. Občas se ozve i v klidu.
 - **Žádné duplicitní golemy**: při načtení světa se už uvnitř filtru neobjevují další a další golemové; addon počká, než se načte existující golem, a případné duplicity sám uklidí.
 
 ### 🤖 Mini Copper Golem (`filtrovna:mini_copper_golem`)
 
 - Stejný model, textury a zvuky jako vanilkový copper golem, zmenšený na 55 %.
 - **Dávkový sběr**: maximálně 10 kusů předmětů najednou.
-- **Viditelně nese předmět**: dokud něco nese, má předmět v ruce.
+- **Viditelně nese předmět**: dokud něco nese, má předmět v hlavní ruce.
+- **Víc se hýbe**: v klidu přešlapuje a otáčí se, při chůzi používá vanilla chůzi.
 - **Zdroje**:
   - předměty volně ležící na zemi,
   - měděné truhlice (všechny oxidované i navoskované varianty),
@@ -170,6 +173,6 @@ Projekt je volně šiřitelný pro osobní použití. Komerční použití vyža
 
 ---
 
-**Verze**: 1.4.0  
+**Verze**: 1.5.0  
 **Autor**: mnaukohutka  
 **Datum**: 2026
