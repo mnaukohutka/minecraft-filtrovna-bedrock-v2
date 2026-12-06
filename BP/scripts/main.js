@@ -153,7 +153,7 @@ function setHeldItem(entity, item) {
     lastHeld.set(entity.id, next);
     try {
       if (!item) {
-        entity.runCommand("replaceitem entity @s slot.weapon.mainhand 0 air 0");
+        entity.runCommand("replaceitem entity @s slot.weapon.mainhand 0 air 1");
       } else {
         entity.runCommand(
           `replaceitem entity @s slot.weapon.mainhand 0 ${item.typeId} 1`,
@@ -314,13 +314,14 @@ function setGolemStatus(golem, status) {
 }
 
 const ACTION_SOUNDS = {
-  processing: { sound: "mob.copper_golem.spin", volume: 0.45, pitch: 1.25 },
-  match: { sound: "mob.copper_golem.chest_interaction.put_item", volume: 0.75, pitch: 1.2 },
-  ne: { sound: "mob.copper_golem.chest_interaction.take_item", volume: 0.7, pitch: 0.9 },
-  drop: { sound: "mob.copper_golem.chest_interaction.put_item_fail", volume: 0.7, pitch: 1.1 },
-  stuck: { sound: "mob.copper_golem.hurt", volume: 0.5, pitch: 0.75 },
+  processing: { sound: "mob.copper_golem.spin", volume: 0.28, pitch: 1.2 },
+  match: { sound: "filtrovna.sort_match", volume: 0.55, pitch: 1.0 },
+  ne: { sound: "filtrovna.sort_ne", volume: 0.5, pitch: 1.0 },
+  drop: { sound: "filtrovna.sort_drop", volume: 0.45, pitch: 1.0 },
+  stuck: { sound: "mob.copper_golem.hurt", volume: 0.3, pitch: 0.75 },
 };
 const idleSoundAt = new Map();
+const miniTakeAt = new Map();
 
 function playActionSound(golem, status) {
   const action = ACTION_SOUNDS[status];
@@ -340,7 +341,7 @@ function maybeIdleSound(block, golem) {
   idleSoundAt.set(key, now + 8000 + Math.random() * 7000);
   try {
     golem.dimension.playSound("mob.copper_golem.spin", golem.location, {
-      volume: 0.25,
+      volume: 0.14,
       pitch: 1.35,
     });
   } catch {}
@@ -804,6 +805,7 @@ function tickFilter(block, dimension) {
       source.consume(moved);
       filterPending.delete(key);
       filterCooldowns.set(key, now + FILTER_OUTPUT_TICKS);
+      setHeldItem(golem, undefined);
       setStatus(block, golem, matched ? "match" : "ne");
       try {
         setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
@@ -823,6 +825,7 @@ function tickFilter(block, dimension) {
           source.consume(forwarded);
           filterPending.delete(key);
           filterCooldowns.set(key, now + FILTER_OUTPUT_TICKS);
+          setHeldItem(golem, undefined);
           setStatus(block, golem, "ne");
           try {
             setBlockDynamic(block, "filtrovna:stuck_ticks", 0);
@@ -1162,7 +1165,11 @@ function takeFromContainer(source, destination, maximum) {
 }
 
 function tickMiniGolem(golem, dimension) {
-  if (!golem.isValid) return;
+  if (!golem.isValid) {
+    miniTakeAt.delete(golem.id);
+    return;
+  }
+  const now = Date.now();
 
   const inventory = getContainer(golem);
   if (!inventory) return;
@@ -1181,6 +1188,12 @@ function tickMiniGolem(golem, dimension) {
     try {
       golem.triggerEvent(carrying ? "filtrovna:become_carrying" : "filtrovna:become_empty");
     } catch {}
+    if (!carrying) {
+      miniTakeAt.set(golem.id, now + 2000 + Math.random() * 3000);
+    }
+  }
+  if (!carrying && !miniTakeAt.has(golem.id)) {
+    miniTakeAt.set(golem.id, now + 2000 + Math.random() * 3000);
   }
 
   if (carrying) {
@@ -1231,7 +1244,7 @@ function tickMiniGolem(golem, dimension) {
             dimension.playSound(
               "mob.copper_golem.chest_interaction.put_item",
               golem.location,
-              { volume: 1, pitch: 1 },
+              { volume: 0.8, pitch: 1 },
             );
           } catch {}
         }
@@ -1239,14 +1252,15 @@ function tickMiniGolem(golem, dimension) {
     }
   } else {
     const source = findNearbyChest(golem, dimension);
-    if (source) {
+    if (source && now >= (miniTakeAt.get(golem.id) ?? 0)) {
       const taken = takeFromContainer(source, inventory, MAX_CARRY);
       if (taken > 0) {
+        miniTakeAt.set(golem.id, now + 2500 + Math.random() * 3000);
         try {
           dimension.playSound(
             "mob.copper_golem.chest_interaction.take_item",
             golem.location,
-            { volume: 1, pitch: 1 },
+            { volume: 0.8, pitch: 1 },
           );
         } catch {}
       }

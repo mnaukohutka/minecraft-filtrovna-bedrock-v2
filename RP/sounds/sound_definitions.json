@@ -1,0 +1,35 @@
+{
+  "format_version": "1.14.0",
+  "sound_definitions": {
+    "filtrovna.sort_match": {
+      "category": "block",
+      "sounds": [
+        {
+          "name": "sounds/filtrovna/sort_match",
+          "volume": 1.0,
+          "pitch": 1.0
+        }
+      ]
+    },
+    "filtrovna.sort_ne": {
+      "category": "block",
+      "sounds": [
+        {
+          "name": "sounds/filtrovna/sort_ne",
+          "volume": 1.0,
+          "pitch": 1.0
+        }
+      ]
+    },
+    "filtrovna.sort_drop": {
+      "category": "block",
+      "sounds": [
+        {
+          "name": "sounds/filtrovna/sort_drop",
+          "volume": 1.0,
+          "pitch": 1.0
+        }
+      ]
+    }
+  }
+}
